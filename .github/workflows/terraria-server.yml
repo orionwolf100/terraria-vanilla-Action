@@ -85,7 +85,7 @@ jobs:
           TERRARIA_MAX_PLAYERS: ${{ inputs.max_players }}
           TERRARIA_PORT: ${{ inputs.port }}
           TERRARIA_SEED: ${{ inputs.seed }}
-        run: ./bin/04-run-on-actions
+        run: bash ./bin/04-run-on-actions
 
       - name: Save all data to the server-data/ folder
         if: always()
