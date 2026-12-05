@@ -6,15 +6,22 @@ name: Terraria Server
 # restored when the server starts and committed back when the run ends, so no
 # world or player data is lost between runs. See docs/run-on-github-actions.md.
 #
-# Connection info:
-#  - The workflow always reports the runner public IP (Connection info step,
-#    shown in the run summary and in the server log).
-#  - Self-hosted runner: open the port in the firewall/router and players
-#    connect to <ip>:<port>.
-#  - ubuntu-latest: GitHub-hosted runners cannot receive inbound connections,
-#    so enable `use_tunnel` (requires the NGROK_AUTHTOKEN secret) and the
-#    server is exposed through an ngrok TCP tunnel; the public address
-#    (host:port) is shown in the run summary and as a notice in the log.
+# Connection from outside (input use_tunnel) - fully free, no account, no
+# domain, no card, no secrets:
+#  - tunnel_type "cloudflare": free quick tunnel (trycloudflare). A random
+#    <something>.trycloudflare.com URL is generated on every run and shown in
+#    the run summary. TCP over Cloudflare needs the access client on the
+#    player side: each player runs
+#      cloudflared access tcp --hostname <url> --url 127.0.0.1:7777
+#    once on their own PC, then connects Terraria to 127.0.0.1:7777.
+#  - tunnel_type "bore": plain TCP tunnel through bore.pub; the address
+#    (bore.pub:<port>) is also shown in the run summary and players connect
+#    DIRECTLY to it in Terraria, with no extra software on their side.
+#  - Self-hosted runner: no tunnel needed; open the port in the firewall and
+#    players connect to the runner public IP (shown in the run summary).
+#
+# Both free tunnels change their address on every run and end when the job
+# ends: the address to use is printed in the run summary and in the log.
 
 on:
   workflow_dispatch:
@@ -52,10 +59,16 @@ on:
         required: true
         default: 'ubuntu-latest'
       use_tunnel:
-        description: 'Expose the server via an ngrok TCP tunnel so players can connect from outside (needs the NGROK_AUTHTOKEN secret)'
+        description: 'Expose the server through a free tunnel so players can connect from outside'
         type: boolean
         required: false
         default: false
+      tunnel_type:
+        description: 'Tunnel: cloudflare (quick tunnel, players need cloudflared) or bore (direct IP:port)'
+        type: choice
+        options: [cloudflare, bore]
+        required: false
+        default: bore
 
 permissions:
   contents: write # commit server-data/ at the end of the run
@@ -101,39 +114,94 @@ jobs:
             echo "A GitHub-hosted runner (\`ubuntu-latest\`) cannot receive inbound connections, so that IP is only reachable when the port is open (self-hosted runner). To let players connect from outside on \`ubuntu-latest\`, enable the \`use_tunnel\` input."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start ngrok tunnel (players can connect from outside)
+      # ------------------------------------------------------------------
+      # Cloudflare quick tunnel (trycloudflare). Free, no Cloudflare account,
+      # no domain, no secrets. TCP over Cloudflare needs an access client on
+      # the player side: each player runs once on their own PC:
+      #   cloudflared access tcp --hostname <url> --url 127.0.0.1:7777
+      # then connects Terraria to 127.0.0.1:7777. The URL is random and
+      # changes on every run.
+      # ------------------------------------------------------------------
+      - name: Start Cloudflare quick tunnel (players can connect from outside)
         id: tunnel
-        if: ${{ inputs.use_tunnel }}
+        if: ${{ inputs.use_tunnel && inputs.tunnel_type == 'cloudflare' }}
         env:
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
           TERRARIA_PORT: ${{ inputs.port }}
         run: |
-          if [ -z "${NGROK_AUTHTOKEN:-}" ]; then
-            echo '::warning::use_tunnel is enabled, but the NGROK_AUTHTOKEN secret is not set. Skipping the tunnel.'
-            exit 0
-          fi
-          curl -fsSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o "$RUNNER_TEMP/ngrok.tgz"
-          tar -xzf "$RUNNER_TEMP/ngrok.tgz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/ngrok" config add-authtoken "$NGROK_AUTHTOKEN"
-          nohup "$RUNNER_TEMP/ngrok" tcp "$TERRARIA_PORT" --log=stdout > "$RUNNER_TEMP/ngrok.log" 2>&1 &
-          addr=""
-          for _ in $(seq 1 30); do
-            addr=$(curl -s http://127.0.0.1:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty') || true
-            [ -n "$addr" ] && break
+          curl -fsSL -o "$RUNNER_TEMP/cloudflared" \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          nohup "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate \
+            --url "tcp://localhost:$TERRARIA_PORT" \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          url=""
+          for _ in $(seq 1 45); do
+            url=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1) || true
+            [ -n "$url" ] && break
             sleep 1
           done
-          if [ -z "$addr" ]; then
-            echo '::error::ngrok did not return a tunnel address. Last log lines:'
-            tail -n 20 "$RUNNER_TEMP/ngrok.log" || true
+          if [ -z "$url" ]; then
+            echo '::error::cloudflared did not return a tunnel URL. Last log lines:'
+            tail -n 30 "$RUNNER_TEMP/cloudflared.log" || true
             exit 1
           fi
-          host=${addr#tcp://}
+          echo "tunnel=$url" >> "$GITHUB_OUTPUT"
+          echo "::notice::Terraria tunnel: $url"
+          {
+            echo ""
+            echo "### Cloudflare quick tunnel (trycloudflare, free)"
+            echo ""
+            echo "Tunnel URL: \`$url\` (port \`$TERRARIA_PORT\`)"
+            echo ""
+            echo "Each player runs this once on their own PC (cloudflared: https://github.com/cloudflare/cloudflared/releases):"
+            echo "  \`\`\`"
+            echo "  cloudflared access tcp --hostname $url --url 127.0.0.1:$TERRARIA_PORT"
+            echo "  \`\`\`"
+            echo "and then connects in Terraria to \`127.0.0.1:$TERRARIA_PORT\`."
+            echo ""
+            echo "The URL is random and changes on every run; it ends when the job ends."
+            echo "Quick tunnels are designed for HTTP/HTTPS: for TCP there is no stability guarantee."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ------------------------------------------------------------------
+      # bore.pub: plain TCP tunnel, also free with no account. Players connect
+      # DIRECTLY to bore.pub:<port> in Terraria (no client software on their
+      # side). The port is assigned randomly and changes on every run.
+      # ------------------------------------------------------------------
+      - name: Start bore tunnel (players connect directly)
+        id: bore
+        if: ${{ inputs.use_tunnel && inputs.tunnel_type == 'bore' }}
+        env:
+          TERRARIA_PORT: ${{ inputs.port }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bore.tgz" \
+            https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf "$RUNNER_TEMP/bore.tgz" -C "$RUNNER_TEMP"
+          nohup "$RUNNER_TEMP/bore" local "$TERRARIA_PORT" --to bore.pub \
+            > "$RUNNER_TEMP/bore.log" 2>&1 &
+          host=""
+          for _ in $(seq 1 30); do
+            host=$(grep -oE '[a-z0-9.-]+:[0-9]+' "$RUNNER_TEMP/bore.log" | head -1) || true
+            [ -n "$host" ] && break
+            sleep 1
+          done
+          if [ -z "$host" ]; then
+            echo '::error::bore did not report a public address. Last log lines:'
+            tail -n 20 "$RUNNER_TEMP/bore.log" || true
+            exit 1
+          fi
           echo "tunnel=$host" >> "$GITHUB_OUTPUT"
           echo "::notice::Terraria is reachable from outside at: $host"
           {
-            echo "- ngrok tunnel: players connect to \`$host\`"
-            echo "- In Terraria: Multiplayer -> Connect via IP -> \`$host\`"
-            echo "- The address changes on every run and ends when the job ends."
+            echo ""
+            echo "### bore tunnel (free, direct connection)"
+            echo ""
+            echo "Players connect directly in Terraria (Multiplayer -> Connect via IP) to:"
+            echo "  \`\`\`"
+            echo "  $host"
+            echo "  \`\`\`"
+            echo "No extra software needed on the player side."
+            echo "The address is random and changes on every run; it ends when the job ends."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the latest Vanilla server
@@ -173,6 +241,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      - name: Stop the ngrok tunnel
-        if: ${{ always() && inputs.use_tunnel }}
-        run: pkill -f 'ngrok tcp' || true
+      - name: Stop the tunnels
+        if: always()
+        run: |
+          pkill -f 'cloudflared tunnel' || true
+          pkill -f 'bore local' || true
