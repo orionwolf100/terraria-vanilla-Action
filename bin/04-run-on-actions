@@ -158,8 +158,9 @@ public_ip=$(curl -s --max-time 10 https://api.ipify.org || true)
 if [ -n "$public_ip" ]; then
   echo "Runner public IP: $public_ip (server port $port)"
   echo 'NOTE: GitHub-hosted runners cannot accept inbound connections on that IP;'
-  echo '      to play from outside use the ngrok tunnel (workflow input use_tunnel)'
-  echo '      or run on a self-hosted runner with the port open.'
+  echo '      to play from outside use the tunnel (workflow inputs use_tunnel /'
+  echo '      tunnel_type: cloudflare or bore) or run on a self-hosted runner'
+  echo '      with the port open.'
 fi
 
 stop_server() {
