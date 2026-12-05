@@ -1,0 +1,101 @@
+name: Terraria Server
+
+# Runs the latest Vanilla Terraria server (first version listed in
+# template/vanilla-versions) directly on a GitHub Actions runner. Everything the
+# server produces lives in the server-data/ folder of this repository: it is
+# restored when the server starts and committed back when the run ends, so no
+# world or player data is lost between runs. See docs/run-on-github-actions.md.
+#
+# Note: a GitHub-hosted runner (ubuntu-latest) cannot be reached from the
+# internet, so players cannot connect to it. Runs there are useful to test the
+# server, generate and evolve worlds, and keep data flowing through
+# server-data/. To let players actually connect, run the workflow on a
+# self-hosted runner (see the runner input below).
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Minutes to keep the server online (max 240 = 4 hours)'
+        required: true
+        default: '240'
+      world_name:
+        description: 'World name (created if it does not exist)'
+        required: true
+        default: 'World'
+      world_size:
+        description: 'World size: 1 small, 2 medium, 3 large'
+        required: true
+        default: '1'
+      difficulty:
+        description: 'Difficulty: 0 classic, 1 expert, 2 master, 3 journey'
+        required: true
+        default: '0'
+      max_players:
+        description: 'Maximum number of players'
+        required: true
+        default: '8'
+      port:
+        description: 'Server port'
+        required: true
+        default: '7777'
+      seed:
+        description: 'World seed (leave empty for a random seed)'
+        required: false
+        default: ''
+      runner:
+        description: 'Runner label: ubuntu-latest or a self-hosted runner label'
+        required: true
+        default: 'ubuntu-latest'
+
+permissions:
+  contents: write # commit server-data/ at the end of the run
+
+# Only one server at a time: two runs would write to server-data/ at once
+concurrency:
+  group: terraria-server
+  cancel-in-progress: false
+
+jobs:
+  server:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the latest Vanilla server
+        env:
+          TERRARIA_DURATION_MINUTES: ${{ inputs.duration_minutes }}
+          TERRARIA_WORLD_NAME: ${{ inputs.world_name }}
+          TERRARIA_WORLD_SIZE: ${{ inputs.world_size }}
+          TERRARIA_DIFFICULTY: ${{ inputs.difficulty }}
+          TERRARIA_MAX_PLAYERS: ${{ inputs.max_players }}
+          TERRARIA_PORT: ${{ inputs.port }}
+          TERRARIA_SEED: ${{ inputs.seed }}
+        run: ./bin/04-run-on-actions
+
+      - name: Save all data to the server-data/ folder
+        if: always()
+        run: |
+          if [ ! -d server-data ]; then
+            echo "No server-data/ folder, nothing to save"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server-data
+          if git diff --cached --quiet; then
+            echo "No changes in server-data/"
+          else
+            git commit -m "server: save data from run #${GITHUB_RUN_NUMBER}"
+            git push
+          fi
+
+      - name: Keep a backup copy of server-data/
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-data-${{ github.run_number }}
+          path: server-data/
+          if-no-files-found: ignore
+          retention-days: 90
