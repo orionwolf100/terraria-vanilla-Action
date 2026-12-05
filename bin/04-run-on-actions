@@ -7,6 +7,8 @@ set -euo pipefail
 # All data (worlds, players, banlist, serverconfig.txt, logs) lives in the
 # server-data/ folder of the repository. The workflow that calls this script
 # commits that folder when the run ends, so nothing is lost between runs.
+# The server files themselves are cached (see the cache logic below), so they
+# are only downloaded again when a new version releases.
 #
 # Usage: ./bin/04-run-on-actions
 #
@@ -48,24 +50,37 @@ read -r version download_url < template/vanilla-versions
 echo "Vanilla Terraria Server $version ($download_url)"
 
 #####
-# Download and unpack the server
+# The server files are kept in a cache directory that survives between runs
+# (actions/cache on GitHub-hosted runners, plain disk on self-hosted runners).
+# The zip is only downloaded when the cached files are missing or outdated.
 #####
-temp_dir=${RUNNER_TEMP:-/tmp}
-zip_file="$temp_dir/terraria-server.zip"
-rm -rf "$temp_dir/terraria-unzip" "$temp_dir/terraria-server-bin"
-curl -sL "$download_url" --output "$zip_file"
-mkdir -p "$temp_dir/terraria-unzip"
-unzip -q "$zip_file" -d "$temp_dir/terraria-unzip"
-linux_dir=$(echo "$temp_dir"/terraria-unzip/*/Linux)
-if [ ! -d "$linux_dir" ]; then
-  echo 'ERROR: unexpected server zip layout:' >&2
-  find "$temp_dir/terraria-unzip" -maxdepth 2 >&2
-  exit 1
+server_dir=${TERRARIA_SERVER_DIR:-$HOME/.cache/terraria-server}
+version_file="$server_dir/.terraria-version"
+
+if [ -f "$server_dir/TerrariaServer" ] && [ "$(cat "$version_file" 2>/dev/null || true)" = "$version" ]; then
+  echo "Using cached Vanilla server $version from $server_dir (no download needed)"
+else
+  echo "Downloading Vanilla Terraria Server $version..."
+  temp_dir=${RUNNER_TEMP:-/tmp}
+  zip_file="$temp_dir/terraria-server.zip"
+  rm -rf "$temp_dir/terraria-unzip"
+  curl -sL "$download_url" --output "$zip_file"
+  mkdir -p "$temp_dir/terraria-unzip"
+  unzip -q "$zip_file" -d "$temp_dir/terraria-unzip"
+  linux_dir=$(echo "$temp_dir"/terraria-unzip/*/Linux)
+  if [ ! -d "$linux_dir" ]; then
+    echo 'ERROR: unexpected server zip layout:' >&2
+    find "$temp_dir/terraria-unzip" -maxdepth 2 >&2
+    exit 1
+  fi
+  rm -rf "$server_dir"
+  mv "$linux_dir" "$server_dir"
+  rm -rf "$temp_dir/terraria-unzip" "$zip_file"
+  echo "$version" > "$version_file"
 fi
-mv "$linux_dir" "$temp_dir/terraria-server-bin"
-rm -rf "$temp_dir/terraria-unzip" "$zip_file"
-chmod +x "$temp_dir"/terraria-server-bin/TerrariaServer*
-[ -f "$temp_dir/terraria-server-bin/TerrariaServer" ] || { echo 'ERROR: TerrariaServer not found in the zip' >&2; exit 1; }
+chmod +x "$server_dir"/TerrariaServer*
+[ -f "$server_dir/TerrariaServer" ] || { echo 'ERROR: TerrariaServer not found' >&2; exit 1; }
+temp_dir=${RUNNER_TEMP:-/tmp}
 
 #####
 # server-data/ holds everything that must survive the run
@@ -126,7 +141,7 @@ send() {
   timeout 5 bash -c "printf '%s\n' '$1' > '$fifo'" || echo "WARN: could not send '$1' to the server"
 }
 
-cd "$temp_dir/terraria-server-bin"
+cd "$server_dir"
 script -qec "./TerrariaServer -x64 -config '$data_dir/serverconfig.txt'" /dev/null < "$fifo" >> "$log_file" 2>&1 &
 server_pid=$!
 cd - > /dev/null

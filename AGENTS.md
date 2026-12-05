@@ -77,9 +77,11 @@ Auto Build workflow with `gh workflow run`, because a push made with `GITHUB_TOK
 `.github/workflows/terraria-server.yml` runs the latest Vanilla server on a GitHub Actions runner after manual
 dispatch (up to 240 minutes = 4 hours; the job is capped at 6 h). `bin/04-run-on-actions` restores `server-data/`
 (worlds, players, banlist, serverconfig, logs) before starting and the workflow commits that folder back when the
-run ends, so data survives between runs. The `runner` input selects the machine: `ubuntu-latest` (hosted, cannot
-be reached from the internet — test/world-generation only) or a self-hosted runner label (players can connect).
-See docs/run-on-github-actions.md.
+run ends, so data survives between runs. The server binaries are cached between runs
+(`actions/cache` keyed by version, `~/.cache/terraria-server`), so the zip is only downloaded
+again when a new version releases. The `runner` input selects the machine: `ubuntu-latest` (hosted,
+cannot be reached from the internet — test/world-generation only) or a self-hosted runner label
+(players can connect). See docs/run-on-github-actions.md.
 
 ## Runtime contract of the images
 

@@ -45,6 +45,19 @@ folder back to the repository (`server: save data from run #N`) and uploads a co
 artifact kept for 90 days, so the next run continues exactly where the last one stopped. Only one
 server run is allowed at a time (concurrency group `terraria-server`).
 
+## Server files cache
+
+The unpacked server binaries live in `~/.cache/terraria-server` and are kept between runs with
+`actions/cache`, keyed by the version listed in `template/vanilla-versions`. The server zip is
+therefore downloaded **once per version**, not once per run. Worst case, GitHub evicts caches
+that have not been used for 7 days, and the next run downloads once more. On a self-hosted
+runner the directory simply stays on disk, so no download happens at all.
+
+The binaries are deliberately **not** stored inside `server-data/`: that folder is committed to
+the repository, and the unpacked Linux server is well over 100 MB — every clone and every
+checkout would have to download it, and each new version would add another full copy to the
+repo. The cache reaches the same no-re-download goal without bloating the repository.
+
 ## Limits
 
 - A GitHub-hosted runner cannot be reached from the internet, so players cannot connect to the
