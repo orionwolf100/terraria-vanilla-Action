@@ -63,6 +63,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Latest Vanilla version (cache key)
+        id: version
+        run: echo "version=$(head -n1 template/vanilla-versions | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      # Keep the unpacked server files between runs so the zip is only
+      # downloaded again when a new version releases. On a self-hosted runner
+      # the directory simply stays on disk.
+      - name: Cache the Vanilla server files
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/terraria-server
+          key: terraria-server-${{ steps.version.outputs.version }}
+
       - name: Run the latest Vanilla server
         env:
           TERRARIA_DURATION_MINUTES: ${{ inputs.duration_minutes }}
@@ -98,4 +111,4 @@ jobs:
           name: server-data-${{ github.run_number }}
           path: server-data/
           if-no-files-found: ignore
-          retention-days: 90
+          retention-days: 90 
