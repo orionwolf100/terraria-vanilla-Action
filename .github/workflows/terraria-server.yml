@@ -1,16 +1,16 @@
 name: Terraria Server
 
-# Runs the latest Vanilla Terraria server (first version listed in
-# template/vanilla-versions) directly on a GitHub Actions runner. Everything the
-# server produces lives in the server-data/ folder of this repository: it is
-# restored when the server starts and committed back when the run ends, so no
-# world or player data is lost between runs. See docs/run-on-github-actions.md.
+# Runs the latest Vanilla Terraria server directly on a GitHub Actions runner.
+# All data (worlds, players, banlist, serverconfig.txt, logs) lives in the
+# server-data/ folder of this repository: restored on start, committed on end.
 #
-# Note: a GitHub-hosted runner (ubuntu-latest) cannot be reached from the
-# internet, so players cannot connect to it. Runs there are useful to test the
-# server, generate and evolve worlds, and keep data flowing through
-# server-data/. To let players actually connect, run the workflow on a
-# self-hosted runner (see the runner input below).
+# Connection from outside:
+#  - Self-hosted runner: the workflow reports the runner's public IP; open the
+#    port in the firewall/router and players connect to <ip>:<port>.
+#  - ubuntu-latest: GitHub-hosted runners cannot receive inbound connections,
+#    so enable `use_tunnel` (requires the NGROK_AUTHTOKEN secret) and the
+#    workflow exposes the server through an ngrok TCP tunnel; the public
+#    address is shown in the run summary.
 
 on:
   workflow_dispatch:
@@ -47,6 +47,11 @@ on:
         description: 'Runner label: ubuntu-latest or a self-hosted runner label'
         required: true
         default: 'ubuntu-latest'
+      use_tunnel:
+        description: 'Expose the server via an ngrok TCP tunnel so players can connect from outside (needs the NGROK_AUTHTOKEN secret)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write # commit server-data/ at the end of the run
@@ -75,6 +80,57 @@ jobs:
         with:
           path: ~/.cache/terraria-server
           key: terraria-server-${{ steps.version.outputs.version }}
+
+      - name: Connection info (public IP)
+        id: conninfo
+        run: |
+          public_ip=$(curl -s --max-time 10 https://api.ipify.org || true)
+          port='${{ inputs.port }}'
+          echo "ip=${public_ip:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "Runner public IP: ${public_ip:-unknown}, port $port"
+          {
+            echo "## Terraria Server: connection info"
+            echo ""
+            echo "- Runner public IP: \`${public_ip:-unknown}\`"
+            echo "- Server port: \`$port\`"
+            echo ""
+            echo "A GitHub-hosted runner (\`ubuntu-latest\`) cannot receive inbound connections, so that IP is only reachable when the port is open (self-hosted runner). To let players connect from outside on \`ubuntu-latest\`, enable the \`use_tunnel\` input."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start ngrok tunnel (players can connect from outside)
+        id: tunnel
+        if: ${{ inputs.use_tunnel }}
+        env:
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          TERRARIA_PORT: ${{ inputs.port }}
+        run: |
+          if [ -z "${NGROK_AUTHTOKEN:-}" ]; then
+            echo '::warning::use_tunnel is enabled, but the NGROK_AUTHTOKEN secret is not set. Skipping the tunnel.'
+            exit 0
+          fi
+          curl -fsSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o "$RUNNER_TEMP/ngrok.tgz"
+          tar -xzf "$RUNNER_TEMP/ngrok.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/ngrok" config add-authtoken "$NGROK_AUTHTOKEN"
+          nohup "$RUNNER_TEMP/ngrok" tcp "$TERRARIA_PORT" --log=stdout > "$RUNNER_TEMP/ngrok.log" 2>&1 &
+          addr=""
+          for _ in $(seq 1 30); do
+            addr=$(curl -s http://127.0.0.1:4040/api/tunnels | jq -r '.tunnels[0].public_url // empty') || true
+            [ -n "$addr" ] && break
+            sleep 1
+          done
+          if [ -z "$addr" ]; then
+            echo '::error::ngrok did not return a tunnel address. Last log lines:'
+            tail -n 20 "$RUNNER_TEMP/ngrok.log" || true
+            exit 1
+          fi
+          host=${addr#tcp://}
+          echo "tunnel=$host" >> "$GITHUB_OUTPUT"
+          echo "::notice::Terraria is reachable from outside at: $host"
+          {
+            echo "- ngrok tunnel: players connect to \`$host\`"
+            echo "- In Terraria: Multiplayer -> Connect via IP -> \`$host\`"
+            echo "- The address changes on every run and ends when the job ends."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the latest Vanilla server
         env:
@@ -111,4 +167,8 @@ jobs:
           name: server-data-${{ github.run_number }}
           path: server-data/
           if-no-files-found: ignore
-          retention-days: 90 
+          retention-days: 90
+
+      - name: Stop the ngrok tunnel
+        if: ${{ always() && inputs.use_tunnel }}
+        run: pkill -f 'ngrok tcp' || true
