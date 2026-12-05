@@ -74,6 +74,9 @@ else
     exit 1
   fi
   rm -rf "$server_dir"
+  # FIX: on a fresh runner (first run / cache miss) ~/.cache does not exist
+  # yet, and `mv` fails with "No such file or directory". Create the parent.
+  mkdir -p "$(dirname "$server_dir")"
   mv "$linux_dir" "$server_dir"
   rm -rf "$temp_dir/terraria-unzip" "$zip_file"
   echo "$version" > "$version_file"
@@ -148,6 +151,16 @@ cd - > /dev/null
 
 echo "Server starting (pid $server_pid), log: $log_file"
 echo "Online for $duration minute(s); the world is saved every 10 minutes"
+
+# Best-effort connection info: show the public IP so players know where
+# to connect (self-hosted runner with the port open).
+public_ip=$(curl -s --max-time 10 https://api.ipify.org || true)
+if [ -n "$public_ip" ]; then
+  echo "Runner public IP: $public_ip (server port $port)"
+  echo 'NOTE: GitHub-hosted runners cannot accept inbound connections on that IP;'
+  echo '      to play from outside use the ngrok tunnel (workflow input use_tunnel)'
+  echo '      or run on a self-hosted runner with the port open.'
+fi
 
 stop_server() {
   echo 'Saving the world and stopping the server...'
