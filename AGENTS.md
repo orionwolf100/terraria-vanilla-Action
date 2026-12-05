@@ -6,8 +6,8 @@ This file provides guidance to AI coding agents when working with code in this r
 
 Docker images for a Terraria dedicated server, in two flavours: **vanilla** (the official server) and **tshock**
 (TShock, a modded server running on .NET 9). Images are published to `ghcr.io/beardedio/terraria` and Docker Hub
-`beardedio/terraria`. There is no application code and no test suite. The repo is templates plus five scripts:
-a Vanilla release check, three generators and a runner that hosts the latest Vanilla server on GitHub Actions.
+`beardedio/terraria`. There is no application code and no test suite. The repo is templates plus four scripts:
+a Vanilla release check and three generators.
 
 ## Generated vs. source files
 
@@ -34,7 +34,6 @@ Run from anywhere; each script `cd`s to the repo root itself.
 ./bin/02-update-readme                   # regenerate README.md from template + containers/
 ./bin/03-build-images                    # docker build every containers/*/*/Dockerfile
 ./bin/03-build-images push               # also push, plus <flavour>-latest and latest tags
-./bin/04-run-on-actions                  # run the latest Vanilla server on a GitHub Actions runner (data in server-data/)
 ```
 
 `03-build-images` has no single-image option. To build or check one image:
@@ -73,15 +72,6 @@ image, so base-image updates reach all tags weekly. Changes to `bin/` alone don'
 `.github/workflows/check-vanilla.yml` runs `00-check-vanilla` daily (08:00 UTC) or by manual dispatch. If the
 version list changed, it commits it as `bskrtich-ci` (e.g. `CI: Add Vanilla 1.4.6.3, drop 1.4.6.2`) and starts the
 Auto Build workflow with `gh workflow run`, because a push made with `GITHUB_TOKEN` doesn't trigger workflows.
-
-`.github/workflows/terraria-server.yml` runs the latest Vanilla server on a GitHub Actions runner after manual
-dispatch (up to 240 minutes = 4 hours; the job is capped at 6 h). `bin/04-run-on-actions` restores `server-data/`
-(worlds, players, banlist, serverconfig, logs) before starting and the workflow commits that folder back when the
-run ends, so data survives between runs. The server binaries are cached between runs
-(`actions/cache` keyed by version, `~/.cache/terraria-server`), so the zip is only downloaded
-again when a new version releases. The `runner` input selects the machine: `ubuntu-latest` (hosted,
-cannot be reached from the internet — test/world-generation only) or a self-hosted runner label
-(players can connect). See docs/run-on-github-actions.md.
 
 ## Runtime contract of the images
 

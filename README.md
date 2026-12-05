@@ -3,7 +3,7 @@
 Docker images to run a Terraria Server. Images with [TShock Server](https://github.com/Pryaxis/TShock) or [Vanilla Server](https://terraria.wiki.gg/wiki/Server) are available.
 
 
-[![Auto Build](https://github.com/beardedio/terraria/actions/workflows/main.yml/badge.svg)](https://github.com/beardedio/terraria/actions/workflows/main.yml) ![Docker Image Size (tag)](https://img.shields.io/docker/image-size/beardedio/terraria/latest) [![Docker Pulls](https://img.shields.io/docker/pulls/beardedio/terraria.svg)](https://hub.docker.com/r/beardedio/terraria) [![Docker Stars](https://img.shields.io/docker/stars/beardedio/terraria.svg)](https://img.shields.io/docker/stars/beardedio/terraria.svg)
+[![Auto Build](https://github.com/beardedio/terraria/actions/workflows/main.yml/badge.svg)](https://github.com/beardedio/terraria/actions/workflows/main.yml) ![Docker Image Size (tag)](https://img.shields.io/docker/image-size/beardedio/terraria/latest) [![Docker Pulls](https://img.shields.io/docker/pulls/beardedio/terraria.svg)](https://hub.docker.com/r/beardedio/terraria) [![Docker Stars](https://img.shields.io/docker/stars/beardedio/terraria.svg)](https://hub.docker.com/r/beardedio/terraria)
 
 ### Usage
 ```
@@ -29,7 +29,7 @@ Docker Images are available on [ghcr.io](https://github.com/beardedio/terraria/p
 
 ### Quick reference
 - Where to get help:\
-The [TShock Discussions](https://github.com/Pryaxis/TShock/discussions) or the [Terraria Forum](https://forums.terraria.org/index.php?forums=)
+The [TShock Discussions](https://github.com/Pryaxis/TShock/discussions) or the [Terraria Forum](https://forums.terraria.org/index.php?forums/)
 
 - Where to file issues:\
 https://github.com/beardedio/terraria/issues
@@ -90,9 +90,6 @@ services:
     tty: true
     stdin_open: true
 ```
-
-### Run the server with GitHub Actions
-This repo can also run the latest Vanilla server directly on a GitHub Actions runner: open the **Actions** tab, choose the **Terraria Server** workflow and click **Run workflow** (up to 4 hours per run, started only manually; the server files are cached between runs, so the zip is only downloaded again when a new version releases). When the run ends, all server data (worlds, players, banlist, `serverconfig.txt`, logs) is saved to the `server-data/` folder of this repository, so the next run continues where the last one stopped. Note: players cannot connect to a GitHub-hosted runner; to play, run the workflow on a self-hosted runner. See [docs/run-on-github-actions.md](docs/run-on-github-actions.md).
 
 ### beardedio/terraria:tshock-latest
 TShock is a server modification for Terraria, written in C#, and based upon the Terraria Server API. It uses JSON for configuration management, and offers several features not present in the Terraria Server normally.
