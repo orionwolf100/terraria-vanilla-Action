@@ -1,0 +1,178 @@
+#! /usr/bin/env bash
+set -euo pipefail
+
+#####
+#
+# Runs the latest Vanilla Terraria server directly on a GitHub Actions runner.
+# All data (worlds, players, banlist, serverconfig.txt, logs) lives in the
+# server-data/ folder of the repository. The workflow that calls this script
+# commits that folder when the run ends, so nothing is lost between runs.
+#
+# Usage: ./bin/04-run-on-actions
+#
+# All settings come from env vars (set by .github/workflows/terraria-server.yml):
+#   TERRARIA_DURATION_MINUTES  minutes to stay online (default 240, capped at 240)
+#   TERRARIA_WORLD_NAME        world name, created if missing (default World)
+#   TERRARIA_WORLD_SIZE        1 small, 2 medium, 3 large (default 1)
+#   TERRARIA_DIFFICULTY        0 classic, 1 expert, 2 master, 3 journey (default 0)
+#   TERRARIA_MAX_PLAYERS       maximum players (default 8)
+#   TERRARIA_PORT              server port (default 7777)
+#   TERRARIA_SEED              world seed (default random)
+#
+#####
+
+# Change to root of repo
+cd "$(dirname "$0")/.."
+
+duration=${TERRARIA_DURATION_MINUTES:-240}
+world_name=${TERRARIA_WORLD_NAME:-World}
+world_size=${TERRARIA_WORLD_SIZE:-1}
+difficulty=${TERRARIA_DIFFICULTY:-0}
+max_players=${TERRARIA_MAX_PLAYERS:-8}
+port=${TERRARIA_PORT:-7777}
+seed=${TERRARIA_SEED:-}
+
+[[ "$duration" =~ ^[0-9]+$ ]] || duration=240
+if [ "$duration" -gt 240 ]; then
+  echo 'NOTE: capping the run at 240 minutes (4 hours, leaving room for the final save inside the 6 h job limit)'
+  duration=240
+fi
+if [ "$duration" -lt 1 ]; then duration=1; fi
+case "$world_size" in 1|2|3) ;; *) world_size=1 ;; esac
+case "$difficulty" in 0|1|2|3) ;; *) difficulty=0 ;; esac
+
+#####
+# Latest Vanilla version: the first line of template/vanilla-versions (newest first)
+#####
+read -r version download_url < template/vanilla-versions
+echo "Vanilla Terraria Server $version ($download_url)"
+
+#####
+# Download and unpack the server
+#####
+temp_dir=${RUNNER_TEMP:-/tmp}
+zip_file="$temp_dir/terraria-server.zip"
+rm -rf "$temp_dir/terraria-unzip" "$temp_dir/terraria-server-bin"
+curl -sL "$download_url" --output "$zip_file"
+mkdir -p "$temp_dir/terraria-unzip"
+unzip -q "$zip_file" -d "$temp_dir/terraria-unzip"
+linux_dir=$(echo "$temp_dir"/terraria-unzip/*/Linux)
+if [ ! -d "$linux_dir" ]; then
+  echo 'ERROR: unexpected server zip layout:' >&2
+  find "$temp_dir/terraria-unzip" -maxdepth 2 >&2
+  exit 1
+fi
+mv "$linux_dir" "$temp_dir/terraria-server-bin"
+rm -rf "$temp_dir/terraria-unzip" "$zip_file"
+chmod +x "$temp_dir"/terraria-server-bin/TerrariaServer*
+[ -f "$temp_dir/terraria-server-bin/TerrariaServer" ] || { echo 'ERROR: TerrariaServer not found in the zip' >&2; exit 1; }
+
+#####
+# server-data/ holds everything that must survive the run
+#####
+data_dir="$PWD/server-data"
+mkdir -p "$data_dir/worlds" "$data_dir/players" "$data_dir/logs"
+touch "$data_dir/banlist.txt"
+
+# The server writes to $HOME/.local/share/Terraria; link it to server-data/
+# so worlds and players all land in one folder (same trick as the Docker image).
+game_dir="$HOME/.local/share/Terraria"
+mkdir -p "$game_dir"
+[ -e "$game_dir/Worlds" ] || ln -sT "$data_dir/worlds" "$game_dir/Worlds"
+[ -e "$game_dir/Players" ] || ln -sT "$data_dir/players" "$game_dir/Players"
+
+# Fix for the favorites.json error (same as the Docker images)
+mkdir -p "$HOME/My Games/Terraria"
+echo '{}' > "$HOME/My Games/Terraria/favorites.json"
+
+#####
+# serverconfig.txt, regenerated from the run options
+#####
+world_file="$data_dir/worlds/$world_name.wld"
+if [ -f "$world_file" ]; then
+  echo "Using existing world $world_file"
+else
+  echo "No world at $world_file: it will be created ($world_name)"
+fi
+
+{
+  echo "world=$world_file"
+  echo "autocreate=$world_size"
+  echo "worldname=$world_name"
+  if [ -n "$seed" ]; then echo "seed=$seed"; fi
+  echo "difficulty=$difficulty"
+  echo "maxplayers=$max_players"
+  echo "port=$port"
+  echo "worldpath=$data_dir/worlds"
+  echo "banlist=$data_dir/banlist.txt"
+  echo "motd=Terraria on GitHub Actions"
+  echo "upnp=0"
+} > "$data_dir/serverconfig.txt"
+
+#####
+# Run the server behind a pty, console commands go in through a fifo
+#####
+log_file="$data_dir/logs/server-$(date -u +%Y%m%d-%H%M%SZ).log"
+fifo="$temp_dir/server-input"
+rm -f "$fifo"
+mkfifo "$fifo"
+
+# Hold the fifo open so the server never sees EOF on stdin
+sleep infinity > "$fifo" &
+holder_pid=$!
+
+# Send a console command to the running server
+send() {
+  timeout 5 bash -c "printf '%s\n' '$1' > '$fifo'" || echo "WARN: could not send '$1' to the server"
+}
+
+cd "$temp_dir/terraria-server-bin"
+script -qec "./TerrariaServer -x64 -config '$data_dir/serverconfig.txt'" /dev/null < "$fifo" >> "$log_file" 2>&1 &
+server_pid=$!
+cd - > /dev/null
+
+echo "Server starting (pid $server_pid), log: $log_file"
+echo "Online for $duration minute(s); the world is saved every 10 minutes"
+
+stop_server() {
+  echo 'Saving the world and stopping the server...'
+  send save
+  sleep 30
+  echo 'Server exiting...'
+  send exit
+}
+trap stop_server INT TERM
+
+end=$((SECONDS + duration * 60))
+next_save=$((SECONDS + 600))
+while kill -0 "$server_pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do
+  if [ "$SECONDS" -ge "$next_save" ]; then
+    send save
+    echo "[$(date -u +%H:%M:%SZ)] world saved"
+    next_save=$((SECONDS + 600))
+  fi
+  sleep 5
+done
+
+if kill -0 "$server_pid" 2>/dev/null; then
+  stop_server
+else
+  echo 'The server stopped on its own before the time was up'
+fi
+
+set +e
+wait "$server_pid"
+server_status=$?
+set -e
+kill "$holder_pid" 2>/dev/null || true
+trap - INT TERM
+
+echo '----- last 40 log lines -----'
+tail -n 40 "$log_file" || true
+echo '----- files in server-data/ -----'
+find "$data_dir" -type f -printf '%10s  %p\n' | sort -k2 || true
+
+if [ "$server_status" -ne 0 ]; then
+  echo "ERROR: the server exited with status $server_status (see $log_file)" >&2
+  exit "$server_status"
+fi
