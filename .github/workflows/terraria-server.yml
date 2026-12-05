@@ -1,16 +1,20 @@
 name: Terraria Server
 
-# Runs the latest Vanilla Terraria server directly on a GitHub Actions runner.
-# All data (worlds, players, banlist, serverconfig.txt, logs) lives in the
-# server-data/ folder of this repository: restored on start, committed on end.
+# Runs the latest Vanilla Terraria server (first version listed in
+# template/vanilla-versions) directly on a GitHub Actions runner. Everything the
+# server produces lives in the server-data/ folder of this repository: it is
+# restored when the server starts and committed back when the run ends, so no
+# world or player data is lost between runs. See docs/run-on-github-actions.md.
 #
-# Connection from outside:
-#  - Self-hosted runner: the workflow reports the runner's public IP; open the
-#    port in the firewall/router and players connect to <ip>:<port>.
+# Connection info:
+#  - The workflow always reports the runner public IP (Connection info step,
+#    shown in the run summary and in the server log).
+#  - Self-hosted runner: open the port in the firewall/router and players
+#    connect to <ip>:<port>.
 #  - ubuntu-latest: GitHub-hosted runners cannot receive inbound connections,
 #    so enable `use_tunnel` (requires the NGROK_AUTHTOKEN secret) and the
-#    workflow exposes the server through an ngrok TCP tunnel; the public
-#    address is shown in the run summary.
+#    server is exposed through an ngrok TCP tunnel; the public address
+#    (host:port) is shown in the run summary and as a notice in the log.
 
 on:
   workflow_dispatch:
