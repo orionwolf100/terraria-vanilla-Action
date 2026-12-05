@@ -1,0 +1,10 @@
+world=/home/runner/work/terraria-vanilla-Action/terraria-vanilla-Action/server-data/worlds/World.wld
+autocreate=1
+worldname=World
+difficulty=2
+maxplayers=8
+port=7777
+worldpath=/home/runner/work/terraria-vanilla-Action/terraria-vanilla-Action/server-data/worlds
+banlist=/home/runner/work/terraria-vanilla-Action/terraria-vanilla-Action/server-data/banlist.txt
+motd=Terraria on GitHub Actions
+upnp=0
